@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stitch Counter</title>
+<meta name="claude:search" content="A knitting stitch counter. Take or choose a photo of knitted fabric, drag a box over the area, and the page estimates how many stitches across and how many rows it holds, drawing guide lines on the photo. Warm cream and terracotta look, installable like an app on a phone or tablet.">
+<meta name="theme-color" content="#faf6ef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stitches">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#faf6ef;--ink:#2b2420;--mute:#7a6b60;--acc:#c4553a;--acc2:#8f3a24;--card:#fff;--line:#e8dccb}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+body{padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+main{max-width:760px;margin:0 auto}
+h1{font-family:Georgia,serif;font-size:26px;margin:4px 0 2px;color:var(--acc2)}
+.tag{color:var(--mute);margin:0 0 14px;font-size:15px}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+button,.btn{font:inherit;border:0;border-radius:12px;padding:13px 18px;font-weight:600;font-size:16px;cursor:pointer;background:var(--acc);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:8px;touch-action:manipulation}
+button.sec,.btn.sec{background:#fff;color:var(--acc2);border:1.5px solid var(--line)}
+button:active{transform:scale(.98)}
+input[type=file]{display:none}
+.stage{position:relative;background:#efe6d8;border:2px dashed var(--line);border-radius:16px;min-height:200px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.stage.has{border:0;background:#2b2420}
+#hint{color:var(--mute);text-align:center;padding:30px 20px;line-height:1.5}
+canvas#view{display:none;width:auto;height:auto;max-width:100%;max-height:62vh;touch-action:none;cursor:crosshair}
+.stage.has canvas#view{display:block}
+.stage.has #hint{display:none}
+#ctl{display:none;margin-top:12px}
+#ctl.on{display:block}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0;flex-wrap:wrap}
+.row label{font-weight:600;min-width:88px}
+input[type=range]{flex:1;min-width:140px;accent-color:var(--acc)}
+.val{min-width:52px;text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+.chips{display:flex;gap:6px}
+.chip{padding:8px 14px;border-radius:999px;font-size:14px;background:#fff;color:var(--ink);border:1.5px solid var(--line)}
+.chip.on{background:var(--acc2);color:#fff;border-color:var(--acc2)}
+#results{display:none;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+#results.on{display:grid}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center}
+.lbl{font-size:13px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.num{font-family:Georgia,serif;font-size:44px;line-height:1.1;margin:4px 0;color:var(--acc2);font-variant-numeric:tabular-nums}
+.step{display:flex;gap:8px;justify-content:center;margin-top:4px}
+.step button{width:44px;height:40px;padding:0;font-size:22px;background:#fff;color:var(--acc2);border:1.5px solid var(--line)}
+.step.sm button{height:34px;width:44px;font-size:15px;margin-top:-2px}
+.conf{font-size:12px;margin-top:6px;min-height:16px;color:var(--mute)}
+.conf.high{color:#2f7d4f}.conf.med{color:#a77410}.conf.low{color:#b3261e}
+#status{margin-top:10px;color:var(--mute);font-size:14px;min-height:20px}
+details{margin-top:16px;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:10px 14px}
+summary{font-weight:600;cursor:pointer}
+details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
+.foot{color:var(--mute);font-size:12.5px;margin-top:16px;line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<h1>Stitch Counter</h1>
+<p class="tag">Photograph your knitting and get an estimate of the stitches and rows.</p>
+
+<div class="btns">
+  <label class="btn">📷 Take a photo<input id="fCam" type="file" accept="image/*" capture="environment"></label>
+  <label class="btn sec">🖼️ Choose a photo<input id="fPick" type="file" accept="image/*"></label>
+  <button class="sec" id="bSample">Try a sample</button>
+</div>
+
+<div class="stage" id="stage">
+  <div id="hint">Take or choose a photo of your knitting.<br>Then drag the box over the part you want to count.</div>
+  <canvas id="view"></canvas>
+</div>
+<div id="status"></div>
+
+<div id="ctl">
+  <div class="row"><label for="ang">Straighten</label><input id="ang" type="range" min="-30" max="30" step="0.25" value="0"><span class="val" id="angV">0°</span><button class="sec" id="bAuto" style="padding:9px 14px;font-size:14px">Auto</button></div>
+  <div class="row"><label>Show lines</label><div class="chips">
+    <button class="chip on" data-show="cols">Stitches</button><button class="chip" data-show="rows">Rows</button><button class="chip" data-show="both">Both</button><button class="chip" data-show="none">None</button></div></div>
+</div>
+
+<div id="results">
+  <div class="card"><div class="lbl">Stitches across</div><div class="num" id="nCols">–</div>
+    <div class="step"><button data-k="cols" data-d="-1" aria-label="One fewer stitch">−</button><button data-k="cols" data-d="1" aria-label="One more stitch">+</button></div>
+    <div class="step sm"><button data-k="cols" data-m="0.5" title="Lines too close together? Halve the count.">½</button><button data-k="cols" data-m="2" title="Lines too far apart? Double the count.">×2</button></div><div class="conf" id="cCols"></div></div>
+  <div class="card"><div class="lbl">Rows</div><div class="num" id="nRows">–</div>
+    <div class="step"><button data-k="rows" data-d="-1" aria-label="One fewer row">−</button><button data-k="rows" data-d="1" aria-label="One more row">+</button></div>
+    <div class="step sm"><button data-k="rows" data-m="0.5" title="Lines too close together? Halve the count.">½</button><button data-k="rows" data-m="2" title="Lines too far apart? Double the count.">×2</button></div><div class="conf" id="cRows"></div></div>
+  <div class="card"><div class="lbl">In the box</div><div class="num" id="nTot">–</div><div class="conf">stitches × rows</div></div>
+</div>
+
+<details>
+  <summary>Tips for a good count</summary>
+  <ul>
+    <li>Works best on the smooth side of stocking stitch.</li>
+    <li>Lay the piece flat and photograph it straight on, in even light.</li>
+    <li>Drag the box so its left and right edges sit right on the edges of the stitches you want to count.</li>
+    <li>Check the yellow lines. If they drift away from the real stitches, the count is off. Use + and − to correct it.</li>
+    <li>If there are two lines on every stitch, press <b>½</b>. If one line spans two stitches, press <b>×2</b>.</li>
+    <li>Rib, cables, lace and very fluffy or very dark yarn give unreliable results.</li>
+  </ul>
+</details>
+<p class="foot">This is an estimate, usually within a stitch or two on a good photo. Everything happens on your device and your photo is never uploaded.</p>
+</main>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const view = $('#view'), vctx = view.getContext('2d');
+const rot = document.createElement('canvas'), rctx = rot.getContext('2d', {willReadFrequently:true});
+const S = {src:null, W:0, H:0, angle:0, rect:null, cols:null, rows:null, man:{cols:null, rows:null}, show:'cols'};
+
+/* ---------- loading ---------- */
+async function loadFile(file){
+  if(!file) return;
+  setStatus('Loading photo…');
+  let bmp;
+  try{ bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); }
+  catch(e){
+    bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }).catch(() => null);
+  }
+  if(!bmp){ setStatus('Sorry, that photo could not be opened.'); return; }
+  setSource(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight);
+}
+function setSource(img, w, h){
+  const sc = Math.min(1, 900 / Math.max(w, h));
+  const W = Math.round(w * sc), H = Math.round(h * sc);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  c.getContext('2d').drawImage(img, 0, 0, W, H);
+  S.src = c; S.W = W; S.H = H; S.angle = 0;
+  view.width = rot.width = W; view.height = rot.height = H;
+  S.rect = {x:W*.15, y:H*.15, w:W*.7, h:H*.7};
+  $('#ang').value = 0; $('#angV').textContent = '0°';
+  $('#stage').classList.add('has'); $('#ctl').classList.add('on'); $('#results').classList.add('on');
+  setStatus('Drag the box over the knitting. Drag its edges to resize it.');
+  renderRot();
+  setTimeout(() => { autoAngle(); analyze(); draw(); }, 30);
+}
+
+/* ---------- rotation + drawing ---------- */
+function renderRot(a = S.angle){
+  rctx.fillStyle = '#808080'; rctx.fillRect(0, 0, S.W, S.H);
+  rctx.save(); rctx.translate(S.W/2, S.H/2); rctx.rotate(a * Math.PI/180);
+  rctx.drawImage(S.src, -S.W/2, -S.H/2); rctx.restore();
+}
+function ir(){
+  const r = S.rect;
+  const x = Math.max(0, Math.round(r.x)), y = Math.max(0, Math.round(r.y));
+  const w = Math.max(24, Math.min(S.W - x, Math.round(r.w))), h = Math.max(24, Math.min(S.H - y, Math.round(r.h)));
+  return {x, y, w, h};
+}
+function draw(){
+  if(!S.src) return;
+  const W = S.W, H = S.H, k = Math.max(1, W / (view.clientWidth || W));
+  vctx.drawImage(rot, 0, 0);
+  const r = S.rect;
+  vctx.fillStyle = 'rgba(20,14,10,.5)'; vctx.beginPath(); vctx.rect(0, 0, W, H); vctx.rect(r.x, r.y, r.w, r.h); vctx.fill('evenodd');
+  // guide lines
+  const lines = (pos, vertical, col) => {
+    for(const p of pos){
+      vctx.beginPath();
+      if(vertical){ vctx.moveTo(r.x + p, r.y); vctx.lineTo(r.x + p, r.y + r.h); } else { vctx.moveTo(r.x, r.y + p); vctx.lineTo(r.x + r.w, r.y + p); }
+      vctx.lineWidth = 3.5 * k; vctx.strokeStyle = 'rgba(0,0,0,.45)'; vctx.stroke();
+      vctx.lineWidth = 1.6 * k; vctx.strokeStyle = col; vctx.stroke();
+    }
+  };
+  if(S.show === 'cols' || S.show === 'both') lines(positions('cols', ir().w), true, '#ffe14d');
+  if(S.show === 'rows' || S.show === 'both') lines(positions('rows', ir().h), false, '#4dd9e8');
+  // box + handles
+  vctx.lineWidth = 2.5 * k; vctx.strokeStyle = '#fff'; vctx.strokeRect(r.x, r.y, r.w, r.h);
+  const hs = 7 * k; vctx.fillStyle = '#fff'; vctx.strokeStyle = '#8f3a24'; vctx.lineWidth = 1.5 * k;
+  for(const [hx, hy] of [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h],[r.x+r.w/2,r.y],[r.x+r.w/2,r.y+r.h],[r.x,r.y+r.h/2],[r.x+r.w,r.y+r.h/2]]){
+    vctx.beginPath(); vctx.rect(hx - hs, hy - hs, hs*2, hs*2); vctx.fill(); vctx.stroke();
+  }
+}
+
+/* ---------- analysis ---------- */
+function profiles(){
+  const r = ir(), d = rctx.getImageData(r.x, r.y, r.w, r.h).data;
+  const col = new Float64Array(r.w), row = new Float64Array(r.h);
+  for(let y = 0; y < r.h; y++) for(let x = 0; x < r.w; x++){
+    const i = (y * r.w + x) * 4, l = .299*d[i] + .587*d[i+1] + .114*d[i+2];
+    col[x] += l; row[y] += l;
+  }
+  for(let x = 0; x < r.w; x++) col[x] /= r.h;
+  for(let y = 0; y < r.h; y++) row[y] /= r.w;
+  return {col, row};
+}
+function sharp(p){ // std after removing slow trend
+  const N = p.length, win = Math.max(9, Math.min(41, Math.round(N / 6))) | 1, h = win >> 1;
+  const pre = new Float64Array(N + 1); for(let i = 0; i < N; i++) pre[i+1] = pre[i] + p[i];
+  let s = 0, n = 0;
+  for(let i = 0; i < N; i++){
+    const a = Math.max(0, i - h), b = Math.min(N, i + h + 1), m = (pre[b] - pre[a]) / (b - a);
+    const v = p[i] - m; s += v * v; n++;
+  }
+  return Math.sqrt(s / n);
+}
+function autoAngle(){
+  if(!S.src) return;
+  const score = a => { renderRot(a); const {col, row} = profiles(); return sharp(col) + sharp(row); };
+  let best = 0, bs = -1;
+  for(let a = -20; a <= 20; a += 1){ const s = score(a); if(s > bs){ bs = s; best = a; } }
+  const c = best;
+  for(let a = c - 1; a <= c + 1; a += .25){ const s = score(a); if(s > bs){ bs = s; best = a; } }
+  S.angle = best; $('#ang').value = best; $('#angV').textContent = best.toFixed(1) + '°';
+  renderRot();
+}
+function dft(q, c){
+  const N = q.length, w = 2 * Math.PI * c / N; let re = 0, im = 0;
+  for(let i = 0; i < N; i++){ const t = w * (i + .5); re += q[i] * Math.cos(t); im -= q[i] * Math.sin(t); }
+  return {mag: Math.hypot(re, im), phase: Math.atan2(im, re)};
+}
+function median(a){ const b = Array.from(a).sort((x, y) => x - y); return b[b.length >> 1]; }
+function detect(p){
+  const N = p.length; if(N < 40) return null;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for(let i = 0; i < N; i++){ sx += i; sy += p[i]; sxx += i*i; sxy += i*p[i]; }
+  const b = (N*sxy - sx*sy) / (N*sxx - sx*sx), a = (sy - b*sx) / N;
+  const q = new Float64Array(N);
+  for(let i = 0; i < N; i++) q[i] = (p[i] - (a + b*i)) * (.5 - .5 * Math.cos(2*Math.PI*(i + .5) / N));
+  const minC = 3, maxC = Math.min(250, Math.floor(N / 4));
+  if(maxC <= minC + 1) return null;
+  const cs = [], ms = [];
+  for(let c = minC; c <= maxC; c += .25){ cs.push(c); ms.push(dft(q, c).mag); }
+  const base = cs.map((c, j) => { const lo = .6*c, hi = 1.6*c, v = []; for(let t = 0; t < cs.length; t++) if(cs[t] >= lo && cs[t] <= hi) v.push(ms[t]); return median(v) || 1e-9; });
+  const sc = ms.map((m, j) => m / base[j]);
+  let maxMag = 0; for(let j = 0; j < cs.length; j++) if(cs[j] >= 4) maxMag = Math.max(maxMag, ms[j]);
+  let bj = -1;
+  for(let j = 1; j < cs.length - 1; j++){
+    if(cs[j] < 3.5 || ms[j] < .2 * maxMag || ms[j] < ms[j-1] || ms[j] < ms[j+1]) continue;
+    if(bj < 0 || sc[j] > sc[bj]) bj = j;
+  }
+  if(bj < 0) return null;
+  const refine = (ctr, span) => { let bc = ctr, bm = -1, bp = 0; for(let c = Math.max(2.5, ctr - span); c <= ctr + span; c += .02){ const r = dft(q, c); if(r.mag > bm){ bm = r.mag; bc = c; bp = r.phase; } } return {c: bc, phase: bp, mag: bm}; };
+  const top = refine(cs[bj], .5), cands = [{c: top.c, phase: top.phase, rel: 1, score: sc[bj]}];
+  for(const div of [2, 3, 4]){
+    const t = top.c / div; if(t < 3) continue;
+    const r = refine(t, Math.min(.5, t * .12));
+    // local baseline from the coarse spectrum
+    let j = 0; for(let u = 0; u < cs.length; u++) if(Math.abs(cs[u] - r.c) < Math.abs(cs[j] - r.c)) j = u;
+    if(r.mag >= .08 * top.mag && r.mag / base[j] >= 2.5) cands.push({c: r.c, phase: r.phase, rel: r.mag / top.mag, score: r.mag / base[j]});
+  }
+  return {cands, N};
+}
+function conf(score){ return score >= 5 ? 'high' : score >= 3 ? 'med' : 'low'; }
+function analyze(){
+  if(!S.src) return;
+  renderRot();
+  S.man = {cols: null, rows: null};
+  const {col, row} = profiles();
+  const dc = detect(col), dr = detect(row), W = col.length, H = row.length, target = .73;
+  const pick = (cand, d) => ({c: cand.c, phase: cand.phase, score: cand.score, rel: cand.rel, N: d.N});
+  if(dc && dr){
+    let best = null;
+    for(const a of dc.cands) for(const b of dr.cands){
+      const rho = (a.c / W) / (b.c / H);
+      const pen = Math.abs(Math.log(rho / target)) + .1 * (-Math.log(a.rel) - Math.log(b.rel));
+      if(!best || pen < best.pen) best = {a, b, pen};
+    }
+    S.cols = pick(best.a, dc); S.rows = pick(best.b, dr);
+  } else {
+    S.cols = dc ? pick(dc.cands[0], dc) : null; S.rows = dr ? pick(dr.cands[0], dr) : null;
+  }
+  draw(); updateResults();
+}
+function count(k){ if(S.man[k] != null) return S.man[k]; const d = S[k]; return d ? Math.round(d.c) : null; }
+function positions(k, N){
+  const n = count(k); if(!n) return [];
+  if(S.man[k] != null || !S[k]) return Array.from({length:n}, (_, i) => (i + .5) * N / n);
+  const d = S[k], P = N / d.c, out = [];
+  for(let j = -2; j <= d.c + 2; j++){ const x = (j - d.phase / (2*Math.PI)) * P; if(x > 0 && x < N) out.push(x); }
+  return out;
+}
+function updateResults(){
+  const nc = count('cols'), nr = count('rows');
+  $('#nCols').textContent = nc ?? '–'; $('#nRows').textContent = nr ?? '–';
+  $('#nTot').textContent = (nc && nr) ? nc * nr : '–';
+  for(const [k, id] of [['cols','#cCols'], ['rows','#cRows']]){
+    const el = $(id); el.className = 'conf';
+    if(S.man[k] != null) el.textContent = 'adjusted by hand';
+    else if(S[k]){ const c = conf(S[k].score); el.classList.add(c); el.textContent = {high:'confidence: high', med:'confidence: medium', low:'confidence: low'}[c]; }
+    else el.textContent = 'no pattern found';
+  }
+  if(!nc) setStatus('No clear pattern found. Try a tighter box on smooth stocking stitch, or use + and −.');
+  else setStatus('Check the yellow lines against your stitches. Use + and − to correct.');
+}
+function setStatus(t){ $('#status').textContent = t; }
+
+/* ---------- selection box ---------- */
+let drag = null;
+function pt(e){ const b = view.getBoundingClientRect(); return {x: (e.clientX - b.left) * S.W / b.width, y: (e.clientY - b.top) * S.H / b.height}; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+view.addEventListener('pointerdown', e => {
+  if(!S.src) return; e.preventDefault(); view.setPointerCapture(e.pointerId);
+  const p = pt(e), r = S.rect, t = 26 * S.W / view.getBoundingClientRect().width;
+  const inY = p.y > r.y - t && p.y < r.y + r.h + t, inX = p.x > r.x - t && p.x < r.x + r.w + t;
+  const nl = inY && Math.abs(p.x - r.x) < t, nr = inY && Math.abs(p.x - (r.x + r.w)) < t;
+  const nt = inX && Math.abs(p.y - r.y) < t, nb = inX && Math.abs(p.y - (r.y + r.h)) < t;
+  if(nl || nr || nt || nb) drag = {m:'size', nl, nr, nt, nb};
+  else if(p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) drag = {m:'move', dx: p.x - r.x, dy: p.y - r.y};
+  else { drag = {m:'new', x0: clamp(p.x, 0, S.W), y0: clamp(p.y, 0, S.H)}; S.rect = {x: drag.x0, y: drag.y0, w: 1, h: 1}; }
+});
+view.addEventListener('pointermove', e => {
+  if(!drag) return; const p = pt(e), r = S.rect, M = 30;
+  if(drag.m === 'move'){ r.x = clamp(p.x - drag.dx, 0, S.W - r.w); r.y = clamp(p.y - drag.dy, 0, S.H - r.h); }
+  else if(drag.m === 'new'){ const x = clamp(p.x, 0, S.W), y = clamp(p.y, 0, S.H); r.x = Math.min(drag.x0, x); r.y = Math.min(drag.y0, y); r.w = Math.abs(x - drag.x0); r.h = Math.abs(y - drag.y0); }
+  else {
+    let x1 = r.x, x2 = r.x + r.w, y1 = r.y, y2 = r.y + r.h;
+    if(drag.nl) x1 = clamp(p.x, 0, x2 - M); if(drag.nr) x2 = clamp(p.x, x1 + M, S.W);
+    if(drag.nt) y1 = clamp(p.y, 0, y2 - M); if(drag.nb) y2 = clamp(p.y, y1 + M, S.H);
+    r.x = x1; r.y = y1; r.w = x2 - x1; r.h = y2 - y1;
+  }
+  S.cols = S.rows = null; draw();
+});
+const endDrag = () => {
+  if(!drag) return; drag = null;
+  if(S.rect.w < 30 || S.rect.h < 30){ S.rect.w = Math.max(S.rect.w, 60); S.rect.h = Math.max(S.rect.h, 60); S.rect.x = Math.min(S.rect.x, S.W - S.rect.w); S.rect.y = Math.min(S.rect.y, S.H - S.rect.h); }
+  analyze();
+};
+view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
+
+/* ---------- controls ---------- */
+let angT;
+$('#ang').addEventListener('input', e => {
+  S.angle = +e.target.value; $('#angV').textContent = S.angle.toFixed(1) + '°';
+  renderRot(); S.cols = S.rows = null; draw();
+  clearTimeout(angT); angT = setTimeout(analyze, 200);
+});
+$('#bAuto').addEventListener('click', () => { setStatus('Straightening…'); setTimeout(() => { autoAngle(); analyze(); }, 20); });
+document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.show = b.dataset.show; draw();
+}));
+document.querySelectorAll('.step button').forEach(b => b.addEventListener('click', () => {
+  const k = b.dataset.k, cur = count(k);
+  if(b.dataset.m){ if(cur != null) S.man[k] = Math.max(1, Math.round(cur * +b.dataset.m)); }
+  else if(cur == null && S.man[k] == null) S.man[k] = 10; else S.man[k] = Math.max(1, cur + (+b.dataset.d));
+  draw(); updateResults();
+}));
+$('#fCam').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
+$('#fPick').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
+$('#bSample').addEventListener('click', () => makeSample());
+const stage = $('#stage');
+stage.addEventListener('dragover', e => e.preventDefault());
+stage.addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+window.addEventListener('resize', () => draw());
+
+/* ---------- synthetic sample (stocking stitch) ---------- */
+function makeSample(cols = 20, rows = 24, tilt = 4, seed = 7){
+  let s = seed; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const sw = 30, sh = 22, pad = 60, W = cols * sw + pad * 2, H = rows * sh + pad * 2;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = '#d8cdbd'; g.fillRect(0, 0, W, H);
+  g.save(); g.translate(W/2, H/2); g.rotate(tilt * Math.PI/180); g.translate(-W/2, -H/2);
+  g.fillStyle = '#3a1d15'; g.fillRect(pad, pad, cols * sw, rows * sh);
+  for(let r = 0; r < rows; r++) for(let i = 0; i < cols; i++){
+    const x0 = pad + i * sw, y0 = r * sh + pad, v = .88 + rnd() * .2;
+    for(const side of [-1, 1]){
+      const cx = x0 + sw/2 + side * sw * .22, cy = y0 + sh/2;
+      g.save(); g.translate(cx, cy); g.rotate(-side * .42);
+      const gr = g.createLinearGradient(-sw*.26, 0, sw*.26, 0);
+      gr.addColorStop(0, `rgb(${110*v|0},${40*v|0},${28*v|0})`); gr.addColorStop(.5, `rgb(${235*v|0},${120*v|0},${88*v|0})`); gr.addColorStop(1, `rgb(${110*v|0},${40*v|0},${28*v|0})`);
+      g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0, sw*.26, sh*.62, 0, 0, Math.PI*2); g.fill(); g.restore();
+    }
+  }
+  g.restore();
+  const id = g.getImageData(0, 0, W, H), d = id.data;
+  for(let i = 0; i < d.length; i += 4){ const n = (rnd() - .5) * 18; d[i] += n; d[i+1] += n; d[i+2] += n; }
+  g.putImageData(id, 0, 0);
+  setSource(c, W, H);
+  // select the knit panel (approximately) so the sample is easy to read
+  const f = S.W / W;
+  S.rect = {x: (pad + 4) * f, y: (pad + 4) * f, w: (cols * sw - 8) * f, h: (rows * sh - 8) * f};
+  setTimeout(() => { analyze(); }, 60);
+  return c;
+}
+
+
+if('serviceWorker' in navigator && /^https?:/.test(location.protocol)){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
