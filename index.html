@@ -93,6 +93,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
   <div class="card"><div class="lbl">In the box</div><div class="num" id="nTot">–</div><div class="conf">stitches × rows</div></div>
 </div>
 
+<p style="margin:14px 0 0"><button class="sec" id="bForget" style="padding:9px 14px;font-size:14px">🗑 Forget this photo</button></p>
 <details>
   <summary>Tips for a good count</summary>
   <ul>
@@ -105,7 +106,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
     <li>Rib, cables, lace and very fluffy or very dark yarn give unreliable results.</li>
   </ul>
 </details>
-<p class="foot">This is an estimate, usually within a stitch or two on a good photo. Everything happens on your device and your photo is never uploaded.</p>
+<p class="foot">This is an estimate, usually within a stitch or two on a good photo. Everything happens on your device and your photo is never uploaded. Your last photo is kept on this device so it is there when you come back.</p>
 </main>
 
 <script>
@@ -114,6 +115,34 @@ const $ = s => document.querySelector(s);
 const view = $('#view'), vctx = view.getContext('2d');
 const rot = document.createElement('canvas'), rctx = rot.getContext('2d', {willReadFrequently:true});
 const S = {z:1, ox:0, oy:0, pan:false, src:null, W:0, H:0, angle:0, rect:null, cols:null, rows:null, man:{cols:null, rows:null}, show:'cols'};
+
+/* ---------- remember the last photo (on this device only) ---------- */
+const store = {
+  open(){ return new Promise((res, rej) => { const r = indexedDB.open('stitch-counter', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async run(mode, fn){ const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction('kv', mode), rq = fn(tx.objectStore('kv')); tx.oncomplete = () => res(rq && rq.result); tx.onerror = () => rej(tx.error); }); },
+  get(k){ return this.run('readonly', o => o.get(k)).catch(() => null); },
+  set(k, v){ return this.run('readwrite', o => o.put(v, k)).catch(() => null); },
+  del(k){ return this.run('readwrite', o => o.delete(k)).catch(() => null); }
+};
+let saveT;
+function saveState(){
+  if(!S.blob) return;
+  clearTimeout(saveT);
+  saveT = setTimeout(() => store.set('last', {blob: S.blob, rect: {...S.rect}, angle: S.angle, show: S.show, t: Date.now()}), 400);
+}
+async function restoreLast(){
+  try{
+    const v = await store.get('last'); if(!v || !v.blob) return;
+    const bmp = await createImageBitmap(v.blob);
+    setSource(bmp, bmp.width, bmp.height, {restore: v});
+  }catch(e){}
+}
+function forgetPhoto(){
+  clearTimeout(saveT); store.del('last');
+  S.src = null; S.blob = null; S.cols = S.rows = null; S.man = {cols: null, rows: null};
+  $('#stage').classList.remove('has'); $('#ctl').classList.remove('on'); $('#results').classList.remove('on');
+  setStatus('Photo removed from this device.');
+}
 
 /* ---------- loading ---------- */
 async function loadFile(file){
@@ -127,17 +156,27 @@ async function loadFile(file){
   if(!bmp){ setStatus('Sorry, that photo could not be opened.'); return; }
   setSource(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight);
 }
-function setSource(img, w, h){
+function setSource(img, w, h, opt = {}){
   const sc = Math.min(1, 1200 / Math.max(w, h));
   const W = Math.round(w * sc), H = Math.round(h * sc);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   c.getContext('2d').drawImage(img, 0, 0, W, H);
-  S.src = c; S.W = W; S.H = H; S.angle = 0; S.z = 1; S.ox = 0; S.oy = 0;
+  S.src = c; S.W = W; S.H = H; S.angle = 0; S.z = 1; S.ox = 0; S.oy = 0; S.blob = null;
+  if(opt.restore) S.blob = opt.restore.blob;
+  else if(!opt.nosave) c.toBlob(b => { S.blob = b; saveState(); }, 'image/jpeg', .92);
   view.width = rot.width = W; view.height = rot.height = H;
   S.rect = {x:W*.15, y:H*.15, w:W*.7, h:H*.7};
   $('#ang').value = 0; $('#angV').textContent = '0°';
   $('#stage').classList.add('has'); $('#ctl').classList.add('on'); $('#results').classList.add('on');
   setStatus('Drag the box over the knitting. Drag its edges to resize it.');
+  if(opt.restore){
+    const v = opt.restore; S.angle = v.angle || 0; S.rect = v.rect; S.show = v.show || 'cols';
+    $('#ang').value = S.angle; $('#angV').textContent = S.angle.toFixed(1) + '°';
+    document.querySelectorAll('.chip[data-show]').forEach(x => x.classList.toggle('on', x.dataset.show === S.show));
+    setStatus('Your last photo is back. Adjust the box, or choose a new photo.');
+    renderRot(); setTimeout(() => { analyze(); draw(); }, 30);
+    return;
+  }
   renderRot();
   setTimeout(() => { autoAngle(); analyze(); draw(); }, 30);
 }
@@ -278,7 +317,7 @@ function analyze(){
   } else {
     S.cols = dc ? pick(dc.cands[0], dc) : null; S.rows = dr ? pick(dr.cands[0], dr) : null;
   }
-  draw(); updateResults();
+  draw(); updateResults(); saveState();
 }
 function count(k){ if(S.man[k] != null) return S.man[k]; const d = S[k]; return d ? Math.round(d.c) : null; }
 function positions(k, N){
@@ -379,7 +418,7 @@ $('#ang').addEventListener('input', e => {
 });
 $('#bAuto').addEventListener('click', () => { setStatus('Straightening…'); setTimeout(() => { autoAngle(); analyze(); }, 20); });
 document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.show = b.dataset.show; draw();
+  document.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.show = b.dataset.show; draw(); saveState();
 }));
 document.querySelectorAll('.step button').forEach(b => b.addEventListener('click', () => {
   const k = b.dataset.k, cur = count(k);
@@ -390,6 +429,7 @@ document.querySelectorAll('.step button').forEach(b => b.addEventListener('click
 $('#fCam').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
 $('#fPick').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
 $('#bSample').addEventListener('click', () => makeSample());
+$('#bForget').addEventListener('click', forgetPhoto);
 const stage = $('#stage');
 stage.addEventListener('dragover', e => e.preventDefault());
 stage.addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
@@ -417,7 +457,7 @@ function makeSample(cols = 20, rows = 24, tilt = 4, seed = 7){
   const id = g.getImageData(0, 0, W, H), d = id.data;
   for(let i = 0; i < d.length; i += 4){ const n = (rnd() - .5) * 18; d[i] += n; d[i+1] += n; d[i+2] += n; }
   g.putImageData(id, 0, 0);
-  setSource(c, W, H);
+  setSource(c, W, H, {nosave: true});
   // select the knit panel (approximately) so the sample is easy to read
   const f = S.W / W;
   S.rect = {x: (pad + 4) * f, y: (pad + 4) * f, w: (cols * sw - 8) * f, h: (rows * sh - 8) * f};
@@ -425,6 +465,8 @@ function makeSample(cols = 20, rows = 24, tilt = 4, seed = 7){
   return c;
 }
 
+
+restoreLast();
 
 if('serviceWorker' in navigator && /^https?:/.test(location.protocol)){
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
