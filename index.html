@@ -74,6 +74,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
   <canvas id="view"></canvas>
 </div>
 <div id="status"></div>
+<div id="saved" style="font-size:13px;color:var(--mute);min-height:18px"></div>
 
 <div id="ctl">
   <div class="row"><label for="ang">Straighten</label><input id="ang" type="range" min="-30" max="30" step="0.25" value="0"><span class="val" id="angV">0°</span><button class="sec" id="bAuto" style="padding:9px 14px;font-size:14px">Auto</button></div>
@@ -106,7 +107,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
     <li>Rib, cables, lace and very fluffy or very dark yarn give unreliable results.</li>
   </ul>
 </details>
-<p class="foot">This is an estimate, usually within a stitch or two on a good photo. Everything happens on your device and your photo is never uploaded. Your last photo is kept on this device so it is there when you come back. <span style="opacity:.7">Version 4</span></p>
+<p class="foot">This is an estimate, usually within a stitch or two on a good photo. Everything happens on your device and your photo is never uploaded. Your last photo is kept on this device so it is there when you come back. <span style="opacity:.7">Version 5</span></p>
 </main>
 
 <script>
@@ -125,20 +126,43 @@ const store = {
   del(k){ return this.run('readwrite', o => o.delete(k)).catch(() => null); }
 };
 let saveT;
+function blobToDataURL(b){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); }); }
+function dataURLToBlob(u){ const [h, d] = u.split(','), m = /:(.*?);/.exec(h)[1], bin = atob(d), a = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], {type: m}); }
+async function decode(blob){
+  try{ const b = await createImageBitmap(blob, {imageOrientation: 'from-image'}); return {img: b, w: b.width, h: b.height}; }catch(e){}
+  try{ const b = await createImageBitmap(blob); return {img: b, w: b.width, h: b.height}; }catch(e){}
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res({img: im, w: im.naturalWidth, h: im.naturalHeight}); im.onerror = rej; im.src = URL.createObjectURL(blob); });
+}
+function note(t){ $('#saved').textContent = t; }
 function saveState(){
   if(!S.blob) return;
   clearTimeout(saveT);
-  saveT = setTimeout(() => store.set('last', {blob: S.blob, rect: {...S.rect}, angle: S.angle, show: S.show, t: Date.now()}), 400);
+  saveT = setTimeout(async () => {
+    const rec = {blob: S.blob, rect: {...S.rect}, angle: S.angle, show: S.show, t: Date.now()};
+    let ok = false;
+    try{ await store.run('readwrite', o => o.put(rec, 'last')); ok = true; }catch(e){}
+    if(!ok){
+      try{ localStorage.setItem('stitch-last', JSON.stringify({url: await blobToDataURL(S.blob), rect: rec.rect, angle: rec.angle, show: rec.show})); ok = true; }catch(e){}
+    }
+    note(ok ? '✓ Photo saved on this device' : '⚠ Could not save the photo on this device');
+    if(ok && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }, 400);
 }
 async function restoreLast(){
+  let v = null;
+  try{ v = await store.run('readonly', o => o.get('last')); }catch(e){}
+  if(!v || !v.blob){
+    try{ const j = JSON.parse(localStorage.getItem('stitch-last') || 'null'); if(j && j.url) v = {...j, blob: dataURLToBlob(j.url)}; }catch(e){}
+  }
+  if(!v || !v.blob) return;
   try{
-    const v = await store.get('last'); if(!v || !v.blob) return;
-    const bmp = await createImageBitmap(v.blob);
-    setSource(bmp, bmp.width, bmp.height, {restore: v});
-  }catch(e){}
+    const d = await decode(v.blob);
+    setSource(d.img, d.w, d.h, {restore: v});
+    note('✓ Photo restored from this device');
+  }catch(e){ note('⚠ A photo was saved but could not be reopened'); }
 }
 function forgetPhoto(){
-  clearTimeout(saveT); store.del('last');
+  clearTimeout(saveT); store.del('last'); try{ localStorage.removeItem('stitch-last'); }catch(e){} note('');
   S.src = null; S.blob = null; S.cols = S.rows = null; S.man = {cols: null, rows: null};
   $('#stage').classList.remove('has'); $('#ctl').classList.remove('on'); $('#results').classList.remove('on');
   setStatus('Photo removed from this device.');
@@ -148,13 +172,9 @@ function forgetPhoto(){
 async function loadFile(file){
   if(!file) return;
   setStatus('Loading photo…');
-  let bmp;
-  try{ bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); }
-  catch(e){
-    bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }).catch(() => null);
-  }
-  if(!bmp){ setStatus('Sorry, that photo could not be opened.'); return; }
-  setSource(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight);
+  let d;
+  try{ d = await decode(file); }catch(e){ setStatus('Sorry, that photo could not be opened.'); return; }
+  setSource(d.img, d.w, d.h);
 }
 function setSource(img, w, h, opt = {}){
   const sc = Math.min(1, 1200 / Math.max(w, h));
