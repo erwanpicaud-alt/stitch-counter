@@ -77,6 +77,8 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
 
 <div id="ctl">
   <div class="row"><label for="ang">Straighten</label><input id="ang" type="range" min="-30" max="30" step="0.25" value="0"><span class="val" id="angV">0°</span><button class="sec" id="bAuto" style="padding:9px 14px;font-size:14px">Auto</button></div>
+  <div class="row"><label>Zoom</label><div class="chips">
+    <button class="chip" id="zOut" aria-label="Zoom out">−</button><span class="val" id="zv" style="min-width:40px;text-align:center">1×</span><button class="chip" id="zIn" aria-label="Zoom in">+</button><button class="chip" id="zFit">Fit</button><button class="chip" id="zPan" title="Drag the photo with one finger">✋ Move photo</button></div></div>
   <div class="row"><label>Show lines</label><div class="chips">
     <button class="chip on" data-show="cols">Stitches</button><button class="chip" data-show="rows">Rows</button><button class="chip" data-show="both">Both</button><button class="chip" data-show="none">None</button></div></div>
 </div>
@@ -95,6 +97,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
   <summary>Tips for a good count</summary>
   <ul>
     <li>Works best on the smooth side of stocking stitch.</li>
+    <li>To zoom, pinch with two fingers (or use the Zoom buttons). Two fingers also move the photo. With one finger you adjust the box.</li>
     <li>Lay the piece flat and photograph it straight on, in even light.</li>
     <li>Drag the box so its left and right edges sit right on the edges of the stitches you want to count.</li>
     <li>Check the yellow lines. If they drift away from the real stitches, the count is off. Use + and − to correct it.</li>
@@ -110,7 +113,7 @@ details ul{padding-left:20px;line-height:1.55;margin:8px 0 2px}
 const $ = s => document.querySelector(s);
 const view = $('#view'), vctx = view.getContext('2d');
 const rot = document.createElement('canvas'), rctx = rot.getContext('2d', {willReadFrequently:true});
-const S = {src:null, W:0, H:0, angle:0, rect:null, cols:null, rows:null, man:{cols:null, rows:null}, show:'cols'};
+const S = {z:1, ox:0, oy:0, pan:false, src:null, W:0, H:0, angle:0, rect:null, cols:null, rows:null, man:{cols:null, rows:null}, show:'cols'};
 
 /* ---------- loading ---------- */
 async function loadFile(file){
@@ -125,11 +128,11 @@ async function loadFile(file){
   setSource(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight);
 }
 function setSource(img, w, h){
-  const sc = Math.min(1, 900 / Math.max(w, h));
+  const sc = Math.min(1, 1200 / Math.max(w, h));
   const W = Math.round(w * sc), H = Math.round(h * sc);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   c.getContext('2d').drawImage(img, 0, 0, W, H);
-  S.src = c; S.W = W; S.H = H; S.angle = 0;
+  S.src = c; S.W = W; S.H = H; S.angle = 0; S.z = 1; S.ox = 0; S.oy = 0;
   view.width = rot.width = W; view.height = rot.height = H;
   S.rect = {x:W*.15, y:H*.15, w:W*.7, h:H*.7};
   $('#ang').value = 0; $('#angV').textContent = '0°';
@@ -151,13 +154,23 @@ function ir(){
   const w = Math.max(24, Math.min(S.W - x, Math.round(r.w))), h = Math.max(24, Math.min(S.H - y, Math.round(r.h)));
   return {x, y, w, h};
 }
+function clampView(){
+  S.z = clamp(S.z, 1, 8);
+  S.ox = clamp(S.ox, 0, S.W - S.W / S.z); S.oy = clamp(S.oy, 0, S.H - S.H / S.z);
+}
+function zoomAt(cx, cy, nz){ // keep the image point under canvas (cx, cy) fixed
+  const ix = cx / S.z + S.ox, iy = cy / S.z + S.oy;
+  S.z = clamp(nz, 1, 8); S.ox = ix - cx / S.z; S.oy = iy - cy / S.z; clampView();
+}
 function draw(){
   if(!S.src) return;
-  const W = S.W, H = S.H, k = Math.max(1, W / (view.clientWidth || W));
+  clampView();
+  const W = S.W, H = S.H, z = S.z, k = Math.max(1, W / (view.clientWidth || W)) / z;
+  vctx.setTransform(1, 0, 0, 1, 0, 0); vctx.fillStyle = '#2b2420'; vctx.fillRect(0, 0, W, H);
+  vctx.setTransform(z, 0, 0, z, -S.ox * z, -S.oy * z);
   vctx.drawImage(rot, 0, 0);
   const r = S.rect;
   vctx.fillStyle = 'rgba(20,14,10,.5)'; vctx.beginPath(); vctx.rect(0, 0, W, H); vctx.rect(r.x, r.y, r.w, r.h); vctx.fill('evenodd');
-  // guide lines
   const lines = (pos, vertical, col) => {
     for(const p of pos){
       vctx.beginPath();
@@ -168,12 +181,13 @@ function draw(){
   };
   if(S.show === 'cols' || S.show === 'both') lines(positions('cols', ir().w), true, '#ffe14d');
   if(S.show === 'rows' || S.show === 'both') lines(positions('rows', ir().h), false, '#4dd9e8');
-  // box + handles
   vctx.lineWidth = 2.5 * k; vctx.strokeStyle = '#fff'; vctx.strokeRect(r.x, r.y, r.w, r.h);
   const hs = 7 * k; vctx.fillStyle = '#fff'; vctx.strokeStyle = '#8f3a24'; vctx.lineWidth = 1.5 * k;
   for(const [hx, hy] of [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h],[r.x+r.w/2,r.y],[r.x+r.w/2,r.y+r.h],[r.x,r.y+r.h/2],[r.x+r.w,r.y+r.h/2]]){
     vctx.beginPath(); vctx.rect(hx - hs, hy - hs, hs*2, hs*2); vctx.fill(); vctx.stroke();
   }
+  vctx.setTransform(1, 0, 0, 1, 0, 0);
+  $('#zv').textContent = z.toFixed(1).replace(/\.0$/, '') + '×';
 }
 
 /* ---------- analysis ---------- */
@@ -289,13 +303,20 @@ function updateResults(){
 }
 function setStatus(t){ $('#status').textContent = t; }
 
-/* ---------- selection box ---------- */
-let drag = null;
-function pt(e){ const b = view.getBoundingClientRect(); return {x: (e.clientX - b.left) * S.W / b.width, y: (e.clientY - b.top) * S.H / b.height}; }
+/* ---------- selection box, zoom and pan ---------- */
+let drag = null, prev = null, pinch = null;
+const ptrs = new Map();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function toCanvas(cx, cy){ const b = view.getBoundingClientRect(); return {x: (cx - b.left) * S.W / b.width, y: (cy - b.top) * S.H / b.height}; }
+function pt(e){ const c = toCanvas(e.clientX, e.clientY); return {x: c.x / S.z + S.ox, y: c.y / S.z + S.oy}; }
+function pinchState(){ const [a, b] = [...ptrs.values()]; return {d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2}; }
 view.addEventListener('pointerdown', e => {
   if(!S.src) return; e.preventDefault(); view.setPointerCapture(e.pointerId);
-  const p = pt(e), r = S.rect, t = 26 * S.W / view.getBoundingClientRect().width;
+  ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if(ptrs.size >= 2){ if(drag && prev) S.rect = prev; drag = null; pinch = pinchState(); draw(); return; }
+  if(S.pan){ drag = {m: 'pan', lx: e.clientX, ly: e.clientY}; return; }
+  const p = pt(e), r = S.rect, t = 26 * (S.W / view.getBoundingClientRect().width) / S.z;
+  prev = {...r};
   const inY = p.y > r.y - t && p.y < r.y + r.h + t, inX = p.x > r.x - t && p.x < r.x + r.w + t;
   const nl = inY && Math.abs(p.x - r.x) < t, nr = inY && Math.abs(p.x - (r.x + r.w)) < t;
   const nt = inX && Math.abs(p.y - r.y) < t, nb = inX && Math.abs(p.y - (r.y + r.h)) < t;
@@ -304,7 +325,21 @@ view.addEventListener('pointerdown', e => {
   else { drag = {m:'new', x0: clamp(p.x, 0, S.W), y0: clamp(p.y, 0, S.H)}; S.rect = {x: drag.x0, y: drag.y0, w: 1, h: 1}; }
 });
 view.addEventListener('pointermove', e => {
-  if(!drag) return; const p = pt(e), r = S.rect, M = 30;
+  if(!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if(pinch && ptrs.size >= 2){
+    const n = pinchState(), o = toCanvas(pinch.mx, pinch.my), c = toCanvas(n.mx, n.my);
+    zoomAt(o.x, o.y, S.z * n.d / pinch.d);
+    S.ox -= (c.x - o.x) / S.z; S.oy -= (c.y - o.y) / S.z; clampView();
+    pinch = n; draw(); return;
+  }
+  if(!drag) return;
+  if(drag.m === 'pan'){
+    const b = view.getBoundingClientRect();
+    S.ox -= (e.clientX - drag.lx) * (S.W / b.width) / S.z; S.oy -= (e.clientY - drag.ly) * (S.H / b.height) / S.z;
+    drag.lx = e.clientX; drag.ly = e.clientY; draw(); return;
+  }
+  const p = pt(e), r = S.rect, M = 24;
   if(drag.m === 'move'){ r.x = clamp(p.x - drag.dx, 0, S.W - r.w); r.y = clamp(p.y - drag.dy, 0, S.H - r.h); }
   else if(drag.m === 'new'){ const x = clamp(p.x, 0, S.W), y = clamp(p.y, 0, S.H); r.x = Math.min(drag.x0, x); r.y = Math.min(drag.y0, y); r.w = Math.abs(x - drag.x0); r.h = Math.abs(y - drag.y0); }
   else {
@@ -315,12 +350,25 @@ view.addEventListener('pointermove', e => {
   }
   S.cols = S.rows = null; draw();
 });
-const endDrag = () => {
-  if(!drag) return; drag = null;
-  if(S.rect.w < 30 || S.rect.h < 30){ S.rect.w = Math.max(S.rect.w, 60); S.rect.h = Math.max(S.rect.h, 60); S.rect.x = Math.min(S.rect.x, S.W - S.rect.w); S.rect.y = Math.min(S.rect.y, S.H - S.rect.h); }
+const endPtr = e => {
+  ptrs.delete(e.pointerId);
+  if(pinch){ if(ptrs.size < 2) pinch = null; return; }
+  if(!drag) return;
+  const d = drag; drag = null;
+  if(d.m === 'pan') return;
+  if(S.rect.w < 24 || S.rect.h < 24){ S.rect.w = Math.max(S.rect.w, 60 / S.z); S.rect.h = Math.max(S.rect.h, 60 / S.z); S.rect.x = Math.min(S.rect.x, S.W - S.rect.w); S.rect.y = Math.min(S.rect.y, S.H - S.rect.h); }
   analyze();
 };
-view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
+view.addEventListener('pointerup', endPtr); view.addEventListener('pointercancel', endPtr);
+view.addEventListener('wheel', e => {
+  if(!S.src) return; e.preventDefault();
+  const c = toCanvas(e.clientX, e.clientY);
+  zoomAt(c.x, c.y, S.z * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0018))); draw();
+}, {passive: false});
+$('#zIn').addEventListener('click', () => { zoomAt(S.W / 2, S.H / 2, S.z * 1.5); draw(); });
+$('#zOut').addEventListener('click', () => { zoomAt(S.W / 2, S.H / 2, S.z / 1.5); draw(); });
+$('#zFit').addEventListener('click', () => { S.z = 1; S.ox = S.oy = 0; draw(); });
+$('#zPan').addEventListener('click', e => { S.pan = !S.pan; e.currentTarget.classList.toggle('on', S.pan); view.style.cursor = S.pan ? 'grab' : 'crosshair'; });
 
 /* ---------- controls ---------- */
 let angT;
